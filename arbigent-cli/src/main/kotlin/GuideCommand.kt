@@ -175,8 +175,8 @@ Define once under `reusableScenarios` (may declare `inputs` with `required`/`def
 then call from ordinary scenarios with `uses` + `with`, or a `steps` list for multiple
 calls. A calling scenario must NOT set `goal`, `maxStep`, `initializationMethods`,
 `userPromptTemplate`, `imageAssertionHistoryCount`, or execution options
-(`aiOptions`/`mcpOptions`/`cacheOptions`/`additionalActions`) — those belong to the
-reusable definition. A calling scenario MAY set its own `imageAssertions`; they are
+(`aiOptions`/`mcpOptions`/`cacheOptions`/`additionalActions`), or `replay` — those
+belong to the reusable definition. A calling scenario MAY set its own `imageAssertions`; they are
 verified after the whole call finishes.
 Reusable definitions must NOT have `dependency` or `tags`.
 

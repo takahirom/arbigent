@@ -63,14 +63,45 @@ Used both in `scenarios` and `reusableScenarios`.
 | `cacheOptions` | [CacheOptions](#cacheoptions)? | `null` | Per-scenario cache overrides. |
 | `additionalActions` | `List<String>?` | `null` | Extra actions available to the agent. |
 | `mcpOptions` | [McpOptions](#mcpoptions)? | `null` | Per-scenario MCP server enable/disable. |
+| `replay` | [ReplaySetting](#replaysetting) | `default` | Whether this leaf's task is replayed from its recorded trace. Leaf scenarios only. |
 
 > A calling scenario (one that sets `uses`/`steps`) is validated at load time: `uses`
 > and `steps` are mutually exclusive, and it must NOT set `goal`, `maxStep`,
 > `initializationMethods`, `imageAssertions`, `userPromptTemplate`, `type: Execution`,
 > a non-default `imageAssertionHistoryCount`, the legacy `initializeMethods`, or the
 > per-task execution options `aiOptions` / `cacheOptions` / `additionalActions` /
-> `mcpOptions` — those belong to the reusable definition. Scenario-run level keys such as
+> `mcpOptions` / `replay` — those belong to the reusable definition. Scenario-run level keys such as
 > `maxRetry` is allowed, since the executor reads it for the run as a whole. Reusable definitions must NOT have `dependency` or `tags`.
+
+### ReplaySetting
+
+A scalar that decides, per leaf, whether its task is replayed from the trace recorded on the
+last successful run (see `settings.cacheStrategy.replayWithFallback`):
+
+| Value | Meaning |
+|---|---|
+| `default` | Follow the project's `replayWithFallback`. Left out of a saved file. |
+| `disabled` | Run this task under the AI. Every task after it in the scenario also runs under the AI. |
+| `enabled` | Replay this task even when the project's `replayWithFallback` is `false`. |
+
+A scenario replays its tasks only up to the first one that is not replayed: that task and
+every task after it run under the AI, so an `enabled` leaf after a task that is not
+replayed has no effect and a line is logged at load time. Traces are recorded for every task
+when the project's `replayWithFallback` is `true`, or when it is `false` and at least the
+first task replays; a scenario that would replay nothing under a project that does not
+replay records nothing. A task run under the AI after the replayed ones that fails restarts
+the whole scenario in normal AI-driven mode, without spending `maxRetry`.
+
+- `disabled` on a reusable leaf applies wherever it is called: in every scenario that uses
+  it, that leaf and everything after it run under the AI.
+- Replay does not re-run checks that the goal asks the AI to make (for example, comparing a
+  value with one noted earlier); `imageAssertions` are the only verification of a replayed
+  run. Set `replay: disabled` on a task that enters or compares a value observed in this run.
+- Assertions are checked only after the last leaf. When a later task is not replayed, the
+  last leaf runs under the AI, so the replayed tasks before it are verified only by the
+  on-screen checks replay makes for each recorded step and by whether the AI can carry on
+  from where they left it.
+- A scenario with no `imageAssertions` is not replayed, whatever its leaves say.
 
 ### ScenarioType
 
@@ -122,7 +153,7 @@ Legacy scenario-level field, tagged by `type:`. Distinct from the `CleanupData`
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `aiDecisionCacheStrategy` | [AiDecisionCacheStrategy](#aidecisioncachestrategy) | `Disabled` | Backend for the AI-decision cache. |
-| `replayWithFallback` | Boolean | `false` | Replay the actions a scenario recorded on its last successful run instead of asking the AI for each step, reproducing the recorded pacing so the app is driven as it was when it passed. Project-wide only: replay is decided once for a whole run. A scenario with no `imageAssertions` is run normally, since they are what verifies a replayed run. If a recorded target element is gone, none of the elements that appeared with a recorded step is on screen, a tap at raw coordinates was recorded on a screen of another size, or an assertion fails, only that task is re-run in normal AI-driven mode and the tasks after it go back to replaying; the tasks before it keep what they replayed. If that task fails again, the whole scenario restarts in normal AI-driven mode. |
+| `replayWithFallback` | Boolean | `false` | Replay the actions a scenario recorded on its last successful run instead of asking the AI for each step, reproducing the recorded pacing so the app is driven as it was when it passed. This is the project-wide default; a leaf scenario overrides it with [`replay`](#replaysetting), and the tasks from a `disabled` one onward run under the AI. A scenario with no `imageAssertions` is run normally, since they are what verifies a replayed run. If a recorded target element is gone, none of the elements that appeared with a recorded step is on screen, a tap at raw coordinates was recorded on a screen of another size, or an assertion fails, only that task is re-run in normal AI-driven mode and the tasks after it go back to replaying; the tasks before it keep what they replayed. If that task fails again, the whole scenario restarts in normal AI-driven mode. |
 
 #### AiDecisionCacheStrategy
 
