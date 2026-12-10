@@ -97,10 +97,10 @@ the whole scenario in normal AI-driven mode, without spending `maxRetry`.
 - Replay does not re-run checks that the goal asks the AI to make (for example, comparing a
   value with one noted earlier); `imageAssertions` are the only verification of a replayed
   run. Set `replay: disabled` on a task that enters or compares a value observed in this run.
-- Assertions are checked only after the last leaf. When a later task is not replayed, the
-  last leaf runs under the AI, so the replayed tasks before it are verified only by the
-  on-screen checks replay makes for each recorded step and by whether the AI can carry on
-  from where they left it.
+- Only the last leaf's `imageAssertions` decide whether a scenario can replay. Each leaf's
+  own `imageAssertions` still run when that leaf reaches its goal, replayed or not, so an
+  earlier replayed leaf with assertions is checked before a later task with
+  `replay: disabled` starts.
 - A scenario with no `imageAssertions` is not replayed, whatever its leaves say.
 
 ### ScenarioType
