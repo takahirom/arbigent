@@ -167,7 +167,7 @@ class TaskLevelReplayFallbackTest {
         maxStepCount = 10,
         tags = setOf(),
         isLeaf = true,
-        replayWithFallback = true,
+        replayRecording = ArbigentReplayRecording.Always,
       )
 
       // Recording run: both tasks pass under the AI, so both traces are written.
@@ -301,7 +301,7 @@ class TaskLevelReplayFallbackTest {
       maxStepCount = 10,
       tags = setOf(),
       isLeaf = true,
-      replayWithFallback = true,
+      replayRecording = ArbigentReplayRecording.Always,
     )
 
     ArbigentScenarioExecutor(testDispatcher).execute(scenario(), MCPClient())
@@ -388,7 +388,7 @@ class TaskLevelReplayFallbackTest {
       maxRetry = 0,
       tags = setOf(),
       isLeaf = true,
-      replayWithFallback = true,
+      replayRecording = ArbigentReplayRecording.Always,
     )
 
     ArbigentScenarioExecutor(testDispatcher).execute(scenario(), MCPClient())
@@ -455,7 +455,7 @@ class TaskLevelReplayFallbackTest {
       maxStepCount = 3,
       tags = setOf(),
       isLeaf = true,
-      replayWithFallback = true,
+      replayRecording = ArbigentReplayRecording.Always,
     )
 
     ArbigentScenarioExecutor(testDispatcher).execute(scenario(), MCPClient())

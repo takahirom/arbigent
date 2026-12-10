@@ -93,6 +93,11 @@ private fun ArbigentProjectFileContent.reusableScenarioErrors(): List<String> {
       if (content.aiOptions != null || content.mcpOptions != null || content.cacheOptions != null || content.additionalActions != null) {
         errors += "$where: execution options (aiOptions/mcpOptions/cacheOptions/additionalActions) are not allowed on a call-form scenario; set them on the reusable leaf"
       }
+      // Whether a task is replayed depends on what its goal checks, which the leaf decides and the
+      // call site does not change.
+      if (content.replay != ArbigentReplaySetting.Default) {
+        errors += "$where: replay is not allowed on a call-form scenario; set it on the reusable leaf"
+      }
       // Fields with non-null defaults can only be checked against their default values;
       // an explicitly-written default is indistinguishable after decoding and is accepted.
       if (content.maxStep != 10) {

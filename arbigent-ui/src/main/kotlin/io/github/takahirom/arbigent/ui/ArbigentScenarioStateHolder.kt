@@ -36,6 +36,10 @@ constructor(
   private val _cacheOptions = MutableStateFlow<ArbigentScenarioCacheOptions?>(null)
   val cacheOptionsFlow: StateFlow<ArbigentScenarioCacheOptions?> = _cacheOptions
 
+  // Not edited in the UI yet, but carried through so that saving does not drop it from the file.
+  private val _replay = MutableStateFlow(ArbigentReplaySetting.Default)
+  val replayFlow: StateFlow<ArbigentReplaySetting> = _replay
+
   private val _additionalActions = MutableStateFlow<List<String>?>(null)
   val additionalActionsFlow: StateFlow<List<String>?> = _additionalActions
 
@@ -197,6 +201,10 @@ constructor(
   }
 
 
+  fun onReplayChanged(replay: ArbigentReplaySetting) {
+    _replay.value = replay
+  }
+
   fun onAdditionalActionsChanged(actions: List<String>?) {
     _additionalActions.value = actions
   }
@@ -255,6 +263,7 @@ constructor(
     scenarioTypeStateFlow.value = ArbigentScenarioType.Scenario
     _aiOptions.value = null
     _cacheOptions.value = null
+    _replay.value = ArbigentReplaySetting.Default
     _additionalActions.value = null
     _mcpOptions.value = null
   }
@@ -299,6 +308,7 @@ constructor(
       additionalActions = additionalActionsFlow.value,
       mcpOptions = mcpOptionsFlow.value,
       inputs = reusableInputsStateFlow.value.filter { it.first.isNotBlank() }.toMap(),
+      replay = replayFlow.value,
     )
   }
 
@@ -334,6 +344,7 @@ constructor(
     _aiOptions.value = scenarioContent.aiOptions
     val cacheOptions = scenarioContent.cacheOptions
     _cacheOptions.value = cacheOptions
+    _replay.value = scenarioContent.replay
     _additionalActions.value = scenarioContent.additionalActions
     _mcpOptions.value = scenarioContent.mcpOptions
   }

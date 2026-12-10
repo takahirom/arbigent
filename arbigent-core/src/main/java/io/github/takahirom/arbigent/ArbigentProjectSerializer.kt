@@ -303,9 +303,10 @@ public data class CacheStrategy(
   public val aiDecisionCacheStrategy: AiDecisionCacheStrategy = AiDecisionCacheStrategy.Disabled,
   /**
    * Replay the actions a scenario recorded on its last successful run instead of asking the AI at
-   * each step. Project-wide only: replay is decided once for a whole run, so a per-scenario key
-   * would promise a granularity that does not exist. A scenario with no image assertions is run
-   * normally, since they are what verifies a replayed run.
+   * each step. This is the project-wide default: a leaf scenario overrides it for its own task with
+   * `replay` ([ArbigentReplaySetting]), and the tasks from the first one that is not replayed run
+   * under the AI. A scenario with no image assertions is run normally, since they are what
+   * verifies a replayed run.
    */
   public val replayWithFallback: Boolean = false,
 )
@@ -470,7 +471,8 @@ public fun List<ArbigentScenarioContent>.createArbigentScenario(
     nodeScenario: ArbigentScenarioContent,
     inputBindings: Map<String, String>?,
     callBreadcrumb: String?,
-    callSiteAssertions: List<ArbigentImageAssertion> = emptyList()
+    callSiteAssertions: List<ArbigentImageAssertion> = emptyList(),
+    replay: ArbigentTaskReplay,
   ): ArbigentAgentTask {
     // Determine which device form factor to use
     val effectiveDeviceFormFactor = if (nodeScenario.deviceFormFactor is ArbigentScenarioDeviceFormFactor.Unspecified) {
@@ -520,6 +522,7 @@ public fun List<ArbigentScenarioContent>.createArbigentScenario(
       additionalActions = mergedAdditionalActions,
       mcpOptions = nodeScenario.mcpOptions,
       callBreadcrumb = callBreadcrumb,
+      replay = replay,
       agentConfig = AgentConfigBuilder(
         prompt = projectSettings.prompt,
         scenarioType = nodeScenario.type,
@@ -569,17 +572,22 @@ public fun List<ArbigentScenarioContent>.createArbigentScenario(
   resolution.diagnostics.firstOrNull()?.let {
     throw ArbigentProjectValidationException(it.message)
   }
-  val result = resolution.leaves.map { leaf ->
+  val projectReplays = projectSettings.cacheStrategy.replayWithFallback
+  // Non-null because the loop above throws for the only two diagnostics that produce a
+  // content-less leaf (UnresolvedReusable / CyclicReusable).
+  val leafContents = resolution.leaves.map { leaf ->
+    requireNotNull(leaf.content) {
+      "Unresolved leaf '${leaf.uses}' reached task creation without a diagnostic"
+    }
+  }
+  val result = resolution.leaves.zip(leafContents) { leaf, content ->
     agentTask(
       taskScenarioId = leaf.rootScenarioId,
-      // Non-null because the loop above throws for the only two diagnostics that produce a
-      // content-less leaf (UnresolvedReusable / CyclicReusable).
-      nodeScenario = requireNotNull(leaf.content) {
-        "Unresolved leaf '${leaf.uses}' reached task creation without a diagnostic"
-      },
+      nodeScenario = content,
       inputBindings = leaf.bindings,
       callBreadcrumb = leaf.callPath.takeIf { it.isNotEmpty() }?.joinToString(" › "),
       callSiteAssertions = leaf.callSiteAssertions,
+      replay = content.replay.resolve(projectReplays),
     )
   }
   arbigentDebugLog("Built scenario ${scenario.id} with ${result.size} tasks: ${result.map { it.scenarioId }}")
@@ -608,22 +616,38 @@ public fun List<ArbigentScenarioContent>.createArbigentScenario(
   val verifyingAssertions = resolution.leaves.lastOrNull()
     ?.let { leaf -> leaf.content?.imageAssertions.orEmpty() + leaf.callSiteAssertions }
     .orEmpty()
-  val replayWithFallback = if (!projectSettings.cacheStrategy.replayWithFallback) {
-    false
-  } else if (verifyingAssertions.isEmpty()) {
-    arbigentInfoLog(
-      "Not replaying scenario '${scenario.id}': it has no imageAssertions to verify a replayed run",
-    )
-    false
+  // Only the tasks before the first one that is not replayed replay; see [ArbigentScenario.replayedTaskCount].
+  val firstAiDrivenIndex = result.indexOfFirst { it.replay == ArbigentTaskReplay.AiDriven }
+    .let { if (it < 0) result.size else it }
+  leafContents.forEachIndexed { index, content ->
+    if (index >= firstAiDrivenIndex && content.replay == ArbigentReplaySetting.Enabled) {
+      arbigentInfoLog(
+        "replay: enabled on '${content.id}' (task ${index + 1} of scenario '${scenario.id}') has no " +
+          "effect: task ${firstAiDrivenIndex + 1} before it is not replayed, and every task from " +
+          "there on runs under the AI",
+      )
+    }
+  }
+  // Only inputs that a run of part of the chain shares are decided here; whether the tasks that
+  // run record is derived from them in [ArbigentScenario.replayTraces].
+  val replayRecording = if (verifyingAssertions.isEmpty()) {
+    if (projectReplays || firstAiDrivenIndex > 0) {
+      arbigentInfoLog(
+        "Not replaying scenario '${scenario.id}': it has no imageAssertions to verify a replayed run",
+      )
+    }
+    ArbigentReplayRecording.Never
+  } else if (projectReplays) {
+    ArbigentReplayRecording.Always
   } else {
-    true
+    ArbigentReplayRecording.WhenFirstTaskReplays
   }
 
   return ArbigentScenario(
     id = scenario.id,
     agentTasks = result,
     maxRetry = scenario.maxRetry ?: projectSettings.maxRetry ?: ArbigentProjectSettings.DefaultMaxRetry,
-    replayWithFallback = replayWithFallback,
+    replayRecording = replayRecording,
     maxStepCount = scenario.maxStep,
     tags = scenario.tags,
     deviceFormFactor = effectiveScenarioDeviceFormFactor,
@@ -680,7 +704,10 @@ public class ArbigentScenarioContent @OptIn(ExperimentalUuidApi::class) construc
   public val aiOptions: ArbigentAiOptions? = null,
   public val cacheOptions: ArbigentScenarioCacheOptions? = null,
   public val additionalActions: List<String>? = null,
-  public val mcpOptions: ArbigentMcpOptions? = null
+  public val mcpOptions: ArbigentMcpOptions? = null,
+  // Whether this leaf's task is replayed; see [ArbigentReplaySetting]. Not allowed on a call-form
+  // scenario, like the other per-task execution options.
+  public val replay: ArbigentReplaySetting = ArbigentReplaySetting.Default,
 ) {
   /** True when this scenario is a call to reusable scenarios instead of a goal-based leaf. */
   public fun isCallForm(): Boolean = uses != null || steps.isNotEmpty()
