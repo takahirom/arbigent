@@ -185,7 +185,7 @@ public data class ArbigentScenario(
   val id: String,
   val agentTasks: List<ArbigentAgentTask>,
   val maxRetry: Int = 0,
-  val replayTraces: ArbigentReplayTraces = ArbigentReplayTraces.NotRecorded,
+  val replayRecording: ArbigentReplayRecording = ArbigentReplayRecording.Never,
   val maxStepCount: Int,
   val tags: ArbigentContentTags,
   val deviceFormFactor: ArbigentScenarioDeviceFormFactor = ArbigentScenarioDeviceFormFactor.Mobile,
@@ -203,6 +203,22 @@ public data class ArbigentScenario(
    */
   public val unresolvedVariables: List<ArbigentUnresolvedVariable>
     get() = agentTasks.flatMap { it.unresolvedVariables }.distinct()
+
+  /**
+   * Whether running exactly [agentTasks] reads, writes and deletes replay traces. Derived rather
+   * than stored, so a copy holding part of the chain decides for its own first task.
+   */
+  public val replayTraces: ArbigentReplayTraces
+    get() = when (replayRecording) {
+      ArbigentReplayRecording.Never -> ArbigentReplayTraces.NotRecorded
+      ArbigentReplayRecording.Always -> ArbigentReplayTraces.Recorded
+      ArbigentReplayRecording.WhenFirstTaskReplays ->
+        if (agentTasks.firstOrNull()?.replay == ArbigentTaskReplay.Replayed) {
+          ArbigentReplayTraces.Recorded
+        } else {
+          ArbigentReplayTraces.NotRecorded
+        }
+    }
 
   /**
    * How many tasks from the start are replayed: the index of the first task that runs under the

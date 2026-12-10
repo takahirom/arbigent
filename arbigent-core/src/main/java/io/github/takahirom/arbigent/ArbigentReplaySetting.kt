@@ -42,6 +42,30 @@ public enum class ArbigentTaskReplay {
   AiDriven,
 }
 
+/**
+ * When a scenario records replay traces. Decided once when the scenario is built, from inputs that
+ * do not change when only some of its tasks run (the project's setting and the last leaf's
+ * `imageAssertions`; the UI's Debug runs keep the last task). Whether a given task list records
+ * is [ArbigentScenario.replayTraces], derived from this and the tasks that actually run, so a run
+ * of part of the chain never inherits a decision made for the whole chain.
+ */
+public enum class ArbigentReplayRecording {
+  /** The last leaf has no `imageAssertions`, the only thing that verifies a replayed run. */
+  Never,
+
+  /**
+   * The project replays: record even when the first task is not replayed, so that removing a
+   * `disabled` lets the next run replay.
+   */
+  Always,
+
+  /**
+   * The project does not replay: record only when the first task that runs is replayed, since
+   * otherwise every scenario of every such project would write traces.
+   */
+  WhenFirstTaskReplays,
+}
+
 /** Whether a scenario's runs read, write and delete replay traces at all. */
 public enum class ArbigentReplayTraces {
   /** Nothing is recorded or replayed: every task runs under the AI. */

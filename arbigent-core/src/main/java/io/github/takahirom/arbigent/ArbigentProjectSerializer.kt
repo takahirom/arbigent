@@ -628,25 +628,26 @@ public fun List<ArbigentScenarioContent>.createArbigentScenario(
       )
     }
   }
-  // A project that replays records even when its first task is disabled, so that removing the
-  // `disabled` replays on the next run. A project that does not replay records only when some task
-  // is actually replayed: otherwise every scenario in every such project would write traces.
-  val replayTraces = if (!projectReplays && firstAiDrivenIndex == 0) {
-    ArbigentReplayTraces.NotRecorded
-  } else if (verifyingAssertions.isEmpty()) {
-    arbigentInfoLog(
-      "Not replaying scenario '${scenario.id}': it has no imageAssertions to verify a replayed run",
-    )
-    ArbigentReplayTraces.NotRecorded
+  // Only inputs that a run of part of the chain shares are decided here; whether the tasks that
+  // run record is derived from them in [ArbigentScenario.replayTraces].
+  val replayRecording = if (verifyingAssertions.isEmpty()) {
+    if (projectReplays || firstAiDrivenIndex > 0) {
+      arbigentInfoLog(
+        "Not replaying scenario '${scenario.id}': it has no imageAssertions to verify a replayed run",
+      )
+    }
+    ArbigentReplayRecording.Never
+  } else if (projectReplays) {
+    ArbigentReplayRecording.Always
   } else {
-    ArbigentReplayTraces.Recorded
+    ArbigentReplayRecording.WhenFirstTaskReplays
   }
 
   return ArbigentScenario(
     id = scenario.id,
     agentTasks = result,
     maxRetry = scenario.maxRetry ?: projectSettings.maxRetry ?: ArbigentProjectSettings.DefaultMaxRetry,
-    replayTraces = replayTraces,
+    replayRecording = replayRecording,
     maxStepCount = scenario.maxStep,
     tags = scenario.tags,
     deviceFormFactor = effectiveScenarioDeviceFormFactor,

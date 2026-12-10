@@ -100,7 +100,7 @@ class LeafReplaySettingExecutorTest {
     maxRetry = maxRetry,
     tags = setOf(),
     isLeaf = true,
-    replayTraces = ArbigentReplayTraces.Recorded,
+    replayRecording = ArbigentReplayRecording.Always,
   )
 
   private suspend fun TestScope.run(scenario: ArbigentScenario): ArbigentScenarioExecutor {
@@ -281,6 +281,135 @@ class LeafReplaySettingExecutorTest {
     assertEquals(null, decisionsByGoal["First"], "the first task should have replayed")
     assertTrue((decisionsByGoal["Second"] ?: 0) > 0, "the disabled task should have run under the AI")
     assertTrue((decisionsByGoal["Third"] ?: 0) > 0, "the task after it should have run under the AI")
+  }
+
+  /** Builds [targetId] from [yaml] with an AI that counts its decisions per goal into [decisionsByGoal]. */
+  private fun scenarioFromYaml(
+    yaml: String,
+    targetId: String,
+    decisionsByGoal: MutableMap<String, Int>,
+  ): ArbigentScenario {
+    val project = ArbigentProjectSerializer().load(yaml.trimIndent())
+    return project.scenarioContents.createArbigentScenario(
+      projectSettings = project.settings,
+      scenario = project.scenarioContents.first { it.id == targetId },
+      aiFactory = {
+        val fake = FakeAi()
+        object : ArbigentAi by fake {
+          override fun decideAgentActions(decisionInput: ArbigentAi.DecisionInput): ArbigentAi.DecisionOutput {
+            val goal = decisionInput.contextHolder.goal
+            decisionsByGoal[goal] = (decisionsByGoal[goal] ?: 0) + 1
+            return fake.decideAgentActions(decisionInput).withStepIdOf(decisionInput)
+          }
+        }
+      },
+      deviceFactory = { FakeDevice() },
+      aiDecisionCache = ArbigentAiDecisionCache.Disabled,
+    )
+  }
+
+  /** What the UI's Debug button runs: the scenario cut down to its last task. */
+  private fun ArbigentScenario.lastTaskOnly() = copy(agentTasks = listOf(agentTasks.last()))
+
+  /**
+   * The whole chain records nothing, because its first task is not replayed under a project that
+   * does not replay. A Debug run of only the enabled last task starts with a replayed task, so it
+   * records and then replays like any scenario whose first task is enabled.
+   */
+  @Test
+  fun `a debug run of an enabled last task records and replays even when the whole chain would not`() =
+    runTest {
+      ArbigentFiles.traceDir = Files.createTempDirectory("arbigent-leaf-replay-debug-enabled").toFile()
+      val decisionsByGoal = mutableMapOf<String, Int>()
+      fun scenario() = scenarioFromYaml(
+        """
+        scenarios:
+        - id: "first"
+          goal: "First"
+        - id: "second"
+          dependency: "first"
+          goal: "Second"
+          replay: "enabled"
+          imageAssertions:
+          - assertionPrompt: "The second screen is shown"
+        """,
+        targetId = "second",
+        decisionsByGoal = decisionsByGoal,
+      )
+      assertEquals(ArbigentReplayTraces.NotRecorded, scenario().replayTraces)
+
+      run(scenario().lastTaskOnly())
+      assertEquals(1, traceFiles().size, "the debug run should have recorded its task")
+
+      decisionsByGoal.clear()
+      run(scenario().lastTaskOnly())
+      assertEquals(null, decisionsByGoal["Second"], "the enabled task should have replayed")
+    }
+
+  /**
+   * The whole chain records, because its enabled first task is replayed. A Debug run of only the
+   * default last task, under a project that does not replay, has nothing replayed and so must not
+   * write traces, the same as any scenario of that project with nothing enabled.
+   */
+  @Test
+  fun `a debug run of a default last task records nothing when the project does not replay`() =
+    runTest {
+      ArbigentFiles.traceDir = Files.createTempDirectory("arbigent-leaf-replay-debug-default").toFile()
+      val decisionsByGoal = mutableMapOf<String, Int>()
+      fun scenario() = scenarioFromYaml(
+        """
+        scenarios:
+        - id: "first"
+          goal: "First"
+          replay: "enabled"
+        - id: "second"
+          dependency: "first"
+          goal: "Second"
+          imageAssertions:
+          - assertionPrompt: "The second screen is shown"
+        """,
+        targetId = "second",
+        decisionsByGoal = decisionsByGoal,
+      )
+      assertEquals(ArbigentReplayTraces.Recorded, scenario().replayTraces)
+
+      run(scenario().lastTaskOnly())
+      run(scenario().lastTaskOnly())
+
+      assertEquals(emptyList(), traceFiles(), "the debug run should not have recorded anything")
+      assertTrue((decisionsByGoal["Second"] ?: 0) > 0, "the default task should have run under the AI")
+    }
+
+  /** What the Debug button did before leaves had a setting: a replaying project records it. */
+  @Test
+  fun `a debug run of a last task records and replays when the project replays`() = runTest {
+    ArbigentFiles.traceDir = Files.createTempDirectory("arbigent-leaf-replay-debug-project").toFile()
+    val decisionsByGoal = mutableMapOf<String, Int>()
+    fun scenario() = scenarioFromYaml(
+      """
+      settings:
+        cacheStrategy:
+          replayWithFallback: true
+      scenarios:
+      - id: "first"
+        goal: "First"
+        replay: "disabled"
+      - id: "second"
+        dependency: "first"
+        goal: "Second"
+        imageAssertions:
+        - assertionPrompt: "The second screen is shown"
+      """,
+      targetId = "second",
+      decisionsByGoal = decisionsByGoal,
+    )
+
+    run(scenario().lastTaskOnly())
+    assertEquals(1, traceFiles().size)
+
+    decisionsByGoal.clear()
+    run(scenario().lastTaskOnly())
+    assertEquals(null, decisionsByGoal["Second"], "the last task should have replayed")
   }
 
   @Test
