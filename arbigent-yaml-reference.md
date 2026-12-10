@@ -88,8 +88,8 @@ last successful run (see `settings.cacheStrategy.replayWithFallback`):
 
 A scenario replays its tasks only up to the first one that is not replayed: that task and
 every task after it run under the AI, so an `enabled` leaf after a task that is not
-replayed has no effect and a line is logged at load time. Traces are recorded for every task
-when the project's `replayWithFallback` is `true`, or when it is `false` and at least the
+replayed has no effect and a line is logged at load time. When the last leaf or the scenario
+calling it has `imageAssertions`, traces are recorded for every task when the project's `replayWithFallback` is `true`, or when it is `false` and at least the
 first task replays; a scenario that would replay nothing under a project that does not
 replay records nothing. A task run under the AI after the replayed ones that fails restarts
 the whole scenario in normal AI-driven mode, without spending `maxRetry`.
@@ -104,7 +104,8 @@ the whole scenario in normal AI-driven mode, without spending `maxRetry`.
   own `imageAssertions` still run when that leaf reaches its goal, replayed or not, so an
   earlier replayed leaf with assertions is checked before a later task with
   `replay: disabled` starts.
-- A scenario with no `imageAssertions` is not replayed, whatever its leaves say.
+- A scenario with no `imageAssertions` on its last leaf or call site is neither replayed nor
+  recorded, whatever its leaves say.
 
 ### ScenarioType
 
