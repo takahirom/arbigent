@@ -67,10 +67,12 @@ Used both in `scenarios` and `reusableScenarios`.
 
 > A calling scenario (one that sets `uses`/`steps`) is validated at load time: `uses`
 > and `steps` are mutually exclusive, and it must NOT set `goal`, `maxStep`,
-> `initializationMethods`, `imageAssertions`, `userPromptTemplate`, `type: Execution`,
+> `initializationMethods`, `userPromptTemplate`, `type: Execution`,
 > a non-default `imageAssertionHistoryCount`, the legacy `initializeMethods`, or the
 > per-task execution options `aiOptions` / `cacheOptions` / `additionalActions` /
-> `mcpOptions` / `replay` — those belong to the reusable definition. Scenario-run level keys such as
+> `mcpOptions` / `replay` — those belong to the reusable definition. A calling scenario may set
+> `imageAssertions` (unless it is itself reusable): they check what this call was for and run
+> after the last leaf's own. Scenario-run level keys such as
 > `maxRetry` is allowed, since the executor reads it for the run as a whole. Reusable definitions must NOT have `dependency` or `tags`.
 
 ### ReplaySetting
@@ -97,7 +99,8 @@ the whole scenario in normal AI-driven mode, without spending `maxRetry`.
 - Replay does not re-run checks that the goal asks the AI to make (for example, comparing a
   value with one noted earlier); `imageAssertions` are the only verification of a replayed
   run. Set `replay: disabled` on a task that enters or compares a value observed in this run.
-- Only the last leaf's `imageAssertions` decide whether a scenario can replay. Each leaf's
+- Only the assertions on the last leaf decide whether a scenario can replay: the last leaf's
+  own `imageAssertions` plus those of the scenario that calls it. Each leaf's
   own `imageAssertions` still run when that leaf reaches its goal, replayed or not, so an
   earlier replayed leaf with assertions is checked before a later task with
   `replay: disabled` starts.
