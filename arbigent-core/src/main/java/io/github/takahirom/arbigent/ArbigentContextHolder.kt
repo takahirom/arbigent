@@ -11,6 +11,10 @@ import kotlinx.serialization.Serializable
 
 private var stepCount = 1
 private const val TARGET_NAME_MAX_LENGTH = 80
+internal const val REPLAYED_MARK = "[replayed]"
+internal const val REPLAYED_EXPLANATION =
+  "Steps marked $REPLAYED_MARK were replayed from a recording. Their memo and image description " +
+    "describe the recorded run's screen, not the current one."
 
 public class ArbigentContextHolder(
   public val goal: String,
@@ -124,9 +128,14 @@ public class ArbigentContextHolder(
     val stepsToInclude = aiOptions?.historicalStepLimit?.let { count ->
       allSteps.takeLast(count)
     } ?: allSteps
-    return stepsToInclude.map { (index, turn) ->
-      "Step ${index + 1}. \n" + turn.text()
+    val stepsText = stepsToInclude.map { (index, turn) ->
+      val mark = if (turn.stepSource == ArbigentStepSource.Replay) REPLAYED_MARK else ""
+      "Step ${index + 1}. $mark\n" + turn.text()
     }.joinToString("\n")
+    // A replayed step keeps the memo and image description the recording run wrote, so say once
+    // that they describe that run's screen. A run that replayed nothing gets the prompt it always had.
+    if (stepsToInclude.none { (_, turn) -> turn.stepSource == ArbigentStepSource.Replay }) return stepsText
+    return REPLAYED_EXPLANATION + "\n\n" + stepsText
   }
 
   public fun prompt(

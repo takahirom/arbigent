@@ -39,8 +39,13 @@ class TaskLevelReplayFallbackTest {
       timestamp = 123L,
       stepSource = ArbigentStepSource.Replay,
     )
-    val assertionFeedback = action.copy(agentAction = null, feedback = "Image assertion failed.")
-    val divergence = action.copy(agentAction = null, feedback = "Replay diverged: the target is absent")
+    // Feedback written during the replay attempt is this run's own, as in production.
+    val assertionFeedback = action.copy(
+      agentAction = null, feedback = "Image assertion failed.", stepSource = ArbigentStepSource.Ai,
+    )
+    val divergence = action.copy(
+      agentAction = null, feedback = "Replay diverged: the target is absent", stepSource = ArbigentStepSource.Ai,
+    )
     var firstPrompt = ""
     var seeds = emptyList<ArbigentContextHolder.Step>()
     val config = AgentConfig {
