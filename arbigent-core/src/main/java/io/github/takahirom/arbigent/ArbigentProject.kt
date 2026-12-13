@@ -185,7 +185,7 @@ public data class ArbigentScenario(
   val id: String,
   val agentTasks: List<ArbigentAgentTask>,
   val maxRetry: Int = 0,
-  val replayWithFallback: Boolean = false,
+  val replayRecording: ArbigentReplayRecording = ArbigentReplayRecording.Never,
   val maxStepCount: Int,
   val tags: ArbigentContentTags,
   val deviceFormFactor: ArbigentScenarioDeviceFormFactor = ArbigentScenarioDeviceFormFactor.Mobile,
@@ -203,6 +203,36 @@ public data class ArbigentScenario(
    */
   public val unresolvedVariables: List<ArbigentUnresolvedVariable>
     get() = agentTasks.flatMap { it.unresolvedVariables }.distinct()
+
+  /**
+   * Whether running exactly [agentTasks] reads, writes and deletes replay traces. Derived rather
+   * than stored, so a copy holding part of the chain decides for its own first task.
+   */
+  public val replayTraces: ArbigentReplayTraces
+    get() = when (replayRecording) {
+      ArbigentReplayRecording.Never -> ArbigentReplayTraces.NotRecorded
+      ArbigentReplayRecording.Always -> ArbigentReplayTraces.Recorded
+      ArbigentReplayRecording.WhenFirstTaskReplays ->
+        if (agentTasks.firstOrNull()?.replay == ArbigentTaskReplay.Replayed) {
+          ArbigentReplayTraces.Recorded
+        } else {
+          ArbigentReplayTraces.NotRecorded
+        }
+    }
+
+  /**
+   * How many tasks from the start are replayed: the index of the first task that runs under the
+   * AI, or every task when none does. The tasks from there on run under the AI even when they
+   * would replay on their own, since the screen an AI-driven task ends on need not be the one the
+   * next task's recording starts from. Zero when the scenario records no traces.
+   */
+  public val replayedTaskCount: Int
+    get() = when (replayTraces) {
+      ArbigentReplayTraces.NotRecorded -> 0
+      ArbigentReplayTraces.Recorded -> agentTasks
+        .indexOfFirst { it.replay == ArbigentTaskReplay.AiDriven }
+        .let { if (it < 0) agentTasks.size else it }
+    }
 
   public fun goal(): String? {
     return agentTasks.lastOrNull()?.goal

@@ -20,4 +20,10 @@ public data class ArbigentAgentTask(
    * check belongs to the task so running a subset of the chain only checks that subset.
    */
   val unresolvedVariables: List<ArbigentUnresolvedVariable> = emptyList(),
+  /**
+   * Whether this task is replayed when its scenario records replay traces, resolved from the
+   * leaf's `replay` key and the project's setting. Kept on the task rather than as a count on the
+   * scenario so that running a subset of the chain keeps each task's own decision.
+   */
+  val replay: ArbigentTaskReplay = ArbigentTaskReplay.Replayed,
 )

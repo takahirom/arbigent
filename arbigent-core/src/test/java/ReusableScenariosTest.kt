@@ -187,10 +187,7 @@ class ReusableScenariosTest {
     assertEquals(25, project.tasksOf("caller")[0].maxStep)
   }
 
-  /**
-   * Replay is a project-wide switch: it is decided once for a whole run, so there is no
-   * per-scenario key that could promise a granularity the executor does not have.
-   */
+  /** The project-wide default applies to a scenario whose leaves leave `replay` unset. */
   @Test
   fun replayWithFallbackAppliesToAScenarioThatCanBeVerified() {
     val project = load(
@@ -205,7 +202,7 @@ class ReusableScenariosTest {
         - assertionPrompt: "Something is playing"
       """
     )
-    assertEquals(true, project.scenarioOf("watch").replayWithFallback)
+    assertEquals(ArbigentReplayTraces.Recorded, project.scenarioOf("watch").replayTraces)
   }
 
   /**
@@ -224,7 +221,7 @@ class ReusableScenariosTest {
         goal: "Do something"
       """
     )
-    assertEquals(false, project.scenarioOf("unverified").replayWithFallback)
+    assertEquals(ArbigentReplayTraces.NotRecorded, project.scenarioOf("unverified").replayTraces)
   }
 
   /**
@@ -248,7 +245,7 @@ class ReusableScenariosTest {
         - assertionPrompt: "Something is playing"
       """
     )
-    assertEquals(true, project.scenarioOf("watch").replayWithFallback)
+    assertEquals(ArbigentReplayTraces.Recorded, project.scenarioOf("watch").replayTraces)
     assertEquals(listOf("Launch the app", "Watch something"), project.tasksOf("watch").map { it.goal })
   }
 
@@ -279,7 +276,7 @@ class ReusableScenariosTest {
         - assertionPrompt: "The {{inputs.screen}} screen is shown"
       """
     )
-    assertEquals(true, project.scenarioOf("open-timetable").replayWithFallback)
+    assertEquals(ArbigentReplayTraces.Recorded, project.scenarioOf("open-timetable").replayTraces)
   }
 
   /**
@@ -307,7 +304,7 @@ class ReusableScenariosTest {
         goal: "Open {{inputs.screen}}"
       """
     )
-    assertEquals(true, project.scenarioOf("open-timetable").replayWithFallback)
+    assertEquals(ArbigentReplayTraces.Recorded, project.scenarioOf("open-timetable").replayTraces)
   }
 
   @Test
@@ -332,9 +329,10 @@ class ReusableScenariosTest {
   }
 
   /**
-   * The counterpart of the test above: this is why replayWithFallback cannot live inside
-   * cacheOptions. Per-task execution options are rejected on a call-form scenario, which would
-   * leave the flag with nowhere to go for most real scenarios.
+   * The counterpart of the test above: this is why the project-wide replayWithFallback cannot live
+   * inside cacheOptions. Per-task execution options are rejected on a call-form scenario, which
+   * would leave the flag with nowhere to go for most real scenarios; the per-leaf `replay` key
+   * overrides it on the leaf instead.
    */
   @Test
   fun cacheOptionsOnCallFormFailAtLoad() {

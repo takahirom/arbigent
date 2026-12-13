@@ -260,13 +260,13 @@ public class ArbigentScenarioExecutor internal constructor(
     rejectUnresolvedVariables(scenario)?.let { throw it }
 
     val replayTraceKeys = scenario.replayTraceKeys()
-    val replayTraces = if (scenario.replayWithFallback) {
-      replayTraceKeys.mapIndexed { index, key -> readReplayTrace(key, scenario.agentTasks[index]) }
-        .takeIf { traces -> traces.isNotEmpty() && traces.all { it != null } }
-        ?.map { trace -> requireNotNull(trace) }
-    } else {
-      null
-    }
+    // Only the tasks before it replay. The ones from it onward run under the AI from the start, so
+    // their traces need not exist for the replay to begin.
+    val replayedTaskCount = scenario.replayedTaskCount
+    val replayTraces = replayTraceKeys.take(replayedTaskCount)
+      .mapIndexed { index, key -> readReplayTrace(key, scenario.agentTasks[index]) }
+      .takeIf { traces -> traces.isNotEmpty() && traces.all { it != null } }
+      ?.map { trace -> requireNotNull(trace) }
     var attemptMode = if (replayTraces != null) {
       ArbigentAttemptMode.ReplayWithFallback
     } else {
@@ -293,13 +293,16 @@ public class ArbigentScenarioExecutor internal constructor(
         // Tasks that already fell back to normal execution in this attempt. A task gets one
         // fallback: failing again is an ordinary failure and restarts the whole scenario.
         val fellBackTaskIndexes = mutableSetOf<Int>()
+        // The task that stopped this attempt, when one did.
+        var failedTaskIndex = -1
         _taskAssignmentsStateFlow.value = scenario.agentTasks.mapIndexed { index, task ->
           ArbigentTaskAssignment(
             task,
             ArbigentAgent(
               agentConfig = task.agentConfig,
               dispatcher = dispatcher,
-              replayTrace = replayTraces?.get(index)
+              // Holds the replayed tasks only, so a task from replayedTaskCount on gets none.
+              replayTrace = replayTraces?.getOrNull(index)
                 .takeIf { attemptMode == ArbigentAttemptMode.ReplayWithFallback },
               // Asked while the task runs, when whether the task before it fell back is known.
               previousTaskReplayTrace = {
@@ -351,6 +354,10 @@ public class ArbigentScenarioExecutor internal constructor(
             // falls back the same way. Restarting the whole scenario instead would throw away
             // every task already replayed, which is the entire saving the mode exists for.
             if (attemptMode == ArbigentAttemptMode.ReplayWithFallback &&
+              // A task from replayedTaskCount on already ran under the AI, so there is nothing to
+              // fall back from: its failure is an ordinary one. Checked before the add below,
+              // which records the fallback.
+              index < replayedTaskCount &&
               // An initializer that failed left the device wherever the failure did, and the
               // replacement skips initializers, so there is no state for it to carry on from.
               agent.initializerCompleted &&
@@ -383,6 +390,7 @@ public class ArbigentScenarioExecutor internal constructor(
               continue
             }
             arbigentDebugLog("Arbigent.execute break because agent is not achieved")
+            failedTaskIndex = index
             break
           }
           if (index == taskAssignments().size - 1) {
@@ -397,11 +405,21 @@ public class ArbigentScenarioExecutor internal constructor(
             // A task failed even after its own fallback to normal execution. The tasks before it
             // are now the suspect: a replayed one may have ended somewhere close enough that its
             // assertions passed but wrong enough that this task cannot proceed. Every retry from
-            // here is fully AI-driven, so replaying a drifting prefix cannot burn them all.
-            arbigentInfoLog(
-              "Replay fallback for scenario ${scenario.id} did not recover. " +
-                "Restarting all tasks and initializers in normal mode.",
-            )
+            // here is fully AI-driven, so replaying a drifting prefix cannot burn them all. The
+            // same holds for a task after the replayed ones, which ran under the AI from the start:
+            // the replayed tasks are the suspect there too.
+            if (failedTaskIndex >= replayedTaskCount) {
+              arbigentInfoLog(
+                "Task ${failedTaskIndex + 1} of scenario ${scenario.id}, run under the AI after " +
+                  "$replayedTaskCount replayed task(s), failed. Restarting all tasks and " +
+                  "initializers in normal mode.",
+              )
+            } else {
+              arbigentInfoLog(
+                "Replay fallback for scenario ${scenario.id} did not recover. " +
+                  "Restarting all tasks and initializers in normal mode.",
+              )
+            }
             attemptMode = ArbigentAttemptMode.Normal
           } else if (retryRemain > 0) {
             retryRemain--
@@ -422,7 +440,7 @@ public class ArbigentScenarioExecutor internal constructor(
       }
     }
     if (!isGoalAchieved()) {
-      if (normalRetriesExhausted && scenario.replayWithFallback) {
+      if (normalRetriesExhausted && scenario.replayTraces == ArbigentReplayTraces.Recorded) {
         replayTraceKeys.forEach(replayTraceStore::delete)
       }
       _isFailedToArchiveFlow.value = true
@@ -431,7 +449,9 @@ public class ArbigentScenarioExecutor internal constructor(
         "Failed to archive scenario:" + statusText() + " retryRemain:$retryRemain"
       )
     } else {
-      if (scenario.replayWithFallback) {
+      // Every task's trace, including those that ran under the AI, so that a task changed back to
+      // replayed can replay on the next run.
+      if (scenario.replayTraces == ArbigentReplayTraces.Recorded) {
         taskAssignments().forEachIndexed { index, assignment ->
           val key = replayTraceKeys[index]
           val candidate = assignment.agent.latestArbigentContext()
@@ -440,7 +460,7 @@ public class ArbigentScenarioExecutor internal constructor(
                 key = key,
                 contextHolder = it,
                 precedingSteps = replayedPrefixes[index].orEmpty(),
-                recordedTrace = replayTraces?.get(index),
+                recordedTrace = replayTraces?.getOrNull(index),
               )
             }
           val reason = if (candidate == null) {

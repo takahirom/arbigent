@@ -47,7 +47,7 @@ options, exactly as scenarios do today:
 - `goal`, `type` (`Scenario` | `Execution`), `initializationMethods`,
   `maxStep`, `maxRetry`, `imageAssertions`, `imageAssertionHistoryCount`,
   `deviceFormFactor`, `userPromptTemplate`, `aiOptions`, `cacheOptions`,
-  `additionalActions`, `mcpOptions`.
+  `additionalActions`, `mcpOptions`, `replay`.
 - Note: retry is a **scenario-level** mechanism (it re-runs the calling
   scenario's whole flattened task list), so `maxRetry` declared on a reusable
   definition is not applied per expanded task — the calling scenario's

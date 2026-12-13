@@ -160,6 +160,7 @@ class ArbigentAppStateHolder(
         cacheOptions = content.cacheOptions,
         additionalActions = content.additionalActions,
         mcpOptions = content.mcpOptions,
+        replay = content.replay,
       )
     )
     scenarioStateHolder.convertToCallNode(reusableId)

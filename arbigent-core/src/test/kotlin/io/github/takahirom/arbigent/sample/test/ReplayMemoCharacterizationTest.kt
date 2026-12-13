@@ -74,7 +74,7 @@ class ReplayMemoCharacterizationTest {
     maxStepCount = 5,
     tags = setOf(),
     isLeaf = true,
-    replayWithFallback = true,
+    replayRecording = ArbigentReplayRecording.Always,
   )
 
   // ① A clean replay asks the AI nothing, so nothing in this run records or compares the title.
