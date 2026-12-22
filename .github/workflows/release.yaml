@@ -1,0 +1,146 @@
+# How to release:
+# 1. Push a tag. Do not publish a release by hand: once immutable releases are
+#    enabled, files cannot be added to a published release.
+# 2. This workflow builds all files and attaches them to a draft release.
+# 3. Write the notes and publish the draft. That updates the Homebrew formula.
+name: release
+
+on:
+  push:
+    tags:
+      - '**'
+  release:
+    types:
+      - released
+
+permissions: { }
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs=-Xmx6g -Dorg.gradle.daemon=false -Dkotlin.incremental=false"
+
+jobs:
+  build-cli:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The version comes from git describe
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          # Build released files from scratch
+          cache-disabled: true
+      - run: ./gradlew arbigent-cli:assemble --stacktrace
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: release-cli
+          path: arbigent-cli/build/distributions/*
+          if-no-files-found: error
+
+  build-ui:
+    if: github.event_name == 'push'
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: 'jetbrains'
+          # Jewel 0.32+ requires Java 21; jpackage bundles this JDK into the app.
+          java-version: '21'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
+        with:
+          cache-disabled: true
+      - run: ./gradlew arbigent-ui:packageReleaseDistributionForCurrentOS --stacktrace
+      - uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: release-ui-${{ matrix.os }}
+          path: |
+            **/build/compose/**/*.dmg
+            **/build/compose/**/*.msi
+            **/build/compose/**/*.deb
+          if-no-files-found: error
+
+  draft-release:
+    needs: [build-cli, build-ui]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-draft-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # for creating the draft release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          path: ${{ runner.temp }}/release
+      - name: Attach the files to a draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          FILES_DIR: ${{ runner.temp }}/release
+        run: |
+          set -euo pipefail
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("$file")
+          done < <(find "$FILES_DIR" -type f -print0)
+          names="$(for file in "${files[@]}"; do basename -- "$file"; done | sort)"
+          echo "$names"
+          # The Homebrew formula and the arbigentw wrapper download these names
+          for name in "arbigent-$TAG.tar.gz" "arbigent-$TAG.tar.gz.sha256"; do
+            if ! grep -qxF -- "$name" <<< "$names"; then
+              echo "::error::$name was not built"
+              exit 1
+            fi
+          done
+
+          drafts="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.TAG) | .draft')"
+          case "$drafts" in
+            "")
+              gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes "" "${files[@]}"
+              ;;
+            true)
+              # A re-run, or a draft with notes written before the tag was pushed
+              gh release upload "$TAG" --clobber "${files[@]}"
+              ;;
+            *)
+              echo "::error::$TAG is already published or has several releases. Push a tag and publish the draft made here instead."
+              exit 1
+              ;;
+          esac
+
+  update-homebrew:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: mislav/bump-homebrew-formula-action@9d4d820e1d00b99927bd36e67d41fff1cfc8bd07 # v2.4
+        with:
+          tag-name: ${{ github.event.release.tag_name }}
+          download-url: https://github.com/takahirom/arbigent/releases/download/${{ github.event.release.tag_name }}/arbigent-${{ github.event.release.tag_name }}.tar.gz
+          formula-name: arbigent
+          homebrew-tap: takahirom/homebrew-repo
+        env:
+          COMMITTER_TOKEN: ${{ secrets.COMMITTER_TOKEN }}
