@@ -74,6 +74,17 @@ class MaestroDeviceReadTest {
     )
   }
 
+  // A tab at the top right and a card at the bottom left: the focus has to move both down and left.
+  private fun tabAndCard(focused: String) = TreeNode(
+    attributes = mutableMapOf("bounds" to "[0,0][1080,1920]"),
+    children = listOf("Tab" to "[900,0][1000,100]", "Card" to "[0,500][300,700]").map { (text, bounds) ->
+      TreeNode(
+        attributes = mutableMapOf("text" to text, "bounds" to bounds, "class" to "android.widget.TextView"),
+        focused = text == focused,
+      )
+    },
+  )
+
   private fun device(fake: FakeDriver, screenshotsDir: File = createTempDirectory().toFile()) = MaestroDevice(
     Maestro(fake.driver),
     screenshotsDir = screenshotsDir,
@@ -141,6 +152,33 @@ class MaestroDeviceReadTest {
     assertEquals(listOf(KeyCode.REMOTE_DOWN), fake.pressedKeys)
     // The connection check and the fetch before the key press; the settle's frame shows focus on the target.
     assertEquals(2, fake.contentDescriptorCalls)
+  }
+
+  @Test
+  fun aDiagonalMovePressesTheVerticalKeyFirstEveryTime() {
+    repeat(20) {
+      val fake = FakeDriver(trees = listOf(tabAndCard(focused = "Tab"), tabAndCard(focused = "Tab"), tabAndCard(focused = "Card")))
+
+      device(fake).moveFocusToElement(ArbigentTvCompatDevice.Selector.ByText("Card", 0))
+
+      assertEquals(listOf(KeyCode.REMOTE_DOWN), fake.pressedKeys)
+    }
+  }
+
+  @Test
+  fun aKeyThatLeavesTheFocusInPlaceIsFollowedByTheOtherCandidate() {
+    val fake = FakeDriver(
+      trees = listOf(
+        tabAndCard(focused = "Tab"),
+        tabAndCard(focused = "Tab"),
+        tabAndCard(focused = "Tab"),
+        tabAndCard(focused = "Card"),
+      )
+    )
+
+    device(fake).moveFocusToElement(ArbigentTvCompatDevice.Selector.ByText("Card", 0))
+
+    assertEquals(listOf(KeyCode.REMOTE_DOWN, KeyCode.REMOTE_LEFT), fake.pressedKeys)
   }
 
   @Test

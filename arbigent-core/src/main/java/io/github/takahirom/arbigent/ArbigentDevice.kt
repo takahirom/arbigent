@@ -541,6 +541,7 @@ public class MaestroDevice(
     var remainCount = 15
     // The focus and the target come from one fetch, so a scroll in between cannot put them on different frames.
     var viewHierarchy = arbigentTimed("focus.viewHierarchy") { fetchViewHierarchy() }
+    var previous: Pair<Bounds, KeyCode>? = null
     while (remainCount-- > 0) {
       val currentFocus = findCurrentFocus(viewHierarchy)
         ?: throw IllegalStateException("No focused node")
@@ -659,7 +660,14 @@ public class MaestroDevice(
         break
       }
 
-      val direction = directionCandidates.random()
+      // Candidates list the vertical key first. Keep that order so a replay presses the same keys as the recording;
+      // a horizontal key on a tab row would switch the tab and remove the target. Only when the last key left the focus
+      // where it was, try the next candidate so a key that cannot move the focus is not pressed again and again.
+      val direction = previous
+        ?.takeIf { (bounds, key) -> bounds == currentBounds && key in directionCandidates }
+        ?.let { (_, key) -> directionCandidates[(directionCandidates.indexOf(key) + 1) % directionCandidates.size] }
+        ?: directionCandidates.first()
+      previous = currentBounds to direction
       arbigentDebugLog("directionCandidates: $directionCandidates \ndirection: $direction")
       viewHierarchy = runBlocking {
         // Same calls as maestro.pressKey(direction), split so the key press and the settle are timed apart.
