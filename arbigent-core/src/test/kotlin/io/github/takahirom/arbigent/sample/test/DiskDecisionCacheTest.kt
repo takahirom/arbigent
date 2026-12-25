@@ -118,6 +118,7 @@ class DiskDecisionCacheTest {
 
     assertEquals(toolAction, decideWith(listOf(tool)))
     assertIs<FailedAgentAction>(decideWith(listOf(tool.copy(serverName = "other"))))
+    assertIs<FailedAgentAction>(decideWith(listOf(tool.copy(tool = Tool(name = "other")))))
     assertIs<FailedAgentAction>(decideWith(emptyList()))
     assertIs<FailedAgentAction>(decideWith(null))
   }
