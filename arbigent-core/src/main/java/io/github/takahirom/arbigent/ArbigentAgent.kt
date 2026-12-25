@@ -505,6 +505,12 @@ public sealed interface ArbigentAiDecisionCache {
         removeEntry(key, file)
         return null
       }
+      if (file.length() == 0L) {
+        // What an interrupted removeEntry leaves. No decision is stored as an empty file.
+        arbigentInfoLog("AI-decision cache miss with key: $key due to empty file")
+        cache.remove(key)
+        return null
+      }
       return json.decodeFromString<ArbigentAi.DecisionOutput>(file.readText())
     }
 
@@ -627,7 +633,9 @@ internal class ArbigentDecisionCacheInterceptor(
   ): ArbigentAi.DecisionOutput {
     if (!cacheOptions.forceCacheDisabled) {
       val cached = aiDecisionCache.get(decisionInput.cacheKey)
-      if (cached != null) {
+      if (cached != null && !cached.usesOnlyToolsOf(decisionInput)) {
+        arbigentInfoLog("AI-decision cache miss because this scenario does not enable the cached MCP tool")
+      } else if (cached != null) {
         arbigentInfoLog("AI-decision cache hit with view tree and prompt")
         return cached.copy(
           step = cached.step.copy(
@@ -664,7 +672,20 @@ internal class ArbigentDecisionCacheInterceptor(
     return output
   }
 
+  /**
+   * The key does not tell which MCP tools a scenario enables, and a tool is only checked when it is
+   * offered to the AI. So a decision cached by a scenario that enables more tools is checked here.
+   */
+  private fun ArbigentAi.DecisionOutput.usesOnlyToolsOf(decisionInput: ArbigentAi.DecisionInput): Boolean =
+    agentActions.filterIsInstance<ExecuteMcpToolAgentAction>().all { action ->
+      decisionInput.mcpTools.orEmpty().any {
+        it.serverName == action.tool.serverName && it.name == action.tool.name
+      }
+    }
+
   private suspend fun purge(contextHolder: ArbigentContextHolder?) {
+    // It stored nothing, so what is there belongs to other scenarios.
+    if (cacheOptions.forceCacheDisabled) return
     contextHolder?.steps()?.forEach { step ->
       try {
         aiDecisionCache.remove(step.cacheKey)
