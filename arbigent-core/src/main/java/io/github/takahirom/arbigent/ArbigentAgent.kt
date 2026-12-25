@@ -24,6 +24,7 @@ import maestro.orchestra.*
 import maestro.orchestra.yaml.MaestroFlowParser
 import org.mobilenativefoundation.store.cache5.CacheBuilder
 import java.io.File
+import java.io.FileNotFoundException
 import javax.imageio.ImageIO
 import kotlin.io.path.Path
 import kotlin.time.Duration
@@ -500,17 +501,28 @@ public sealed interface ArbigentAiDecisionCache {
         arbigentInfoLog("AI-decision cache miss with key: $key due to cache miss")
         return null
       }
-      if (!file.exists()) {
+      val text = try {
+        // Not checked beforehand: another cache on this directory can delete the file at any time.
+        file.readText()
+      } catch (e: FileNotFoundException) {
         arbigentInfoLog("AI-decision cache miss with key: $key due to file not found")
+        removeEntry(key, file)
+        return null
+      }
+      if (text.isEmpty()) {
+        // What an interrupted removeEntry leaves. No decision is stored as an empty file.
+        arbigentInfoLog("AI-decision cache miss with key: $key due to empty file")
         cache.remove(key)
         return null
       }
-      return json.decodeFromString<ArbigentAi.DecisionOutput>(file.readText())
+      return json.decodeFromString<ArbigentAi.DecisionOutput>(text)
     }
 
     public override suspend fun set(key: String, value: ArbigentAi.DecisionOutput) {
       arbigentInfoLog("AI-decision cache put with key: $key")
       cache.put(key, { file ->
+        // Kache creates the directory only when it opens, and it can be cleared after that.
+        file.parentFile.mkdirs()
         file.writeText(
           json.encodeToString(
             value
@@ -522,6 +534,21 @@ public sealed interface ArbigentAiDecisionCache {
 
     public override suspend fun remove(key: String) {
       arbigentInfoLog("AI-decision cache remove with key: $key")
+      removeEntry(key, cache.getIfAvailable(key))
+    }
+
+    /**
+     * Another process, or someone clearing the directory, can delete a file this cache still
+     * indexes. Kache reads the size of the file while removing its entry and throws when there is
+     * none, before it records the removal, which makes the next run discard the whole cache. An
+     * empty file in its place lets the removal finish.
+     */
+    private suspend fun removeEntry(key: String, file: File?) {
+      if (file != null && !file.exists()) {
+        arbigentInfoLog("AI-decision cache file is already gone for key: $key")
+        file.parentFile.mkdirs()
+        file.createNewFile()
+      }
       cache.remove(key)
     }
 
@@ -610,7 +637,9 @@ internal class ArbigentDecisionCacheInterceptor(
   ): ArbigentAi.DecisionOutput {
     if (!cacheOptions.forceCacheDisabled) {
       val cached = aiDecisionCache.get(decisionInput.cacheKey)
-      if (cached != null) {
+      if (cached != null && !cached.isAllowedBy(decisionInput)) {
+        arbigentInfoLog("AI-decision cache miss because this scenario does not allow the cached action")
+      } else if (cached != null) {
         arbigentInfoLog("AI-decision cache hit with view tree and prompt")
         return cached.copy(
           step = cached.step.copy(
@@ -647,9 +676,34 @@ internal class ArbigentDecisionCacheInterceptor(
     return output
   }
 
+  /**
+   * The key does not tell which actions and MCP tools a scenario allows, and only the answer of the
+   * AI is checked against them. So a decision cached by a scenario that allows more is checked here.
+   */
+  private fun ArbigentAi.DecisionOutput.isAllowedBy(decisionInput: ArbigentAi.DecisionInput): Boolean =
+    agentActions.all { action ->
+      if (action is ExecuteMcpToolAgentAction) {
+        decisionInput.mcpTools.orEmpty().any {
+          it.serverName == action.tool.serverName && it.name == action.tool.name
+        }
+      } else {
+        decisionInput.agentActionTypes.any { it.actionName == action.actionName }
+      }
+    }
+
   private suspend fun purge(contextHolder: ArbigentContextHolder?) {
+    // It stored nothing, so what is there belongs to other scenarios.
+    if (cacheOptions.forceCacheDisabled) return
     contextHolder?.steps()?.forEach { step ->
-      aiDecisionCache.remove(step.cacheKey)
+      try {
+        aiDecisionCache.remove(step.cacheKey)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        // The attempt already has its result. Throwing here would replace it and end the scenario
+        // with its retries unused, which costs more than a leftover entry a retry might read.
+        arbigentErrorLog("Failed to purge AI-decision cache with key: ${step.cacheKey}: $e")
+      }
     }
   }
 }
