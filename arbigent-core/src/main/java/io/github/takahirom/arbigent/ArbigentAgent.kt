@@ -24,6 +24,7 @@ import maestro.orchestra.*
 import maestro.orchestra.yaml.MaestroFlowParser
 import org.mobilenativefoundation.store.cache5.CacheBuilder
 import java.io.File
+import java.io.FileNotFoundException
 import javax.imageio.ImageIO
 import kotlin.io.path.Path
 import kotlin.time.Duration
@@ -500,18 +501,21 @@ public sealed interface ArbigentAiDecisionCache {
         arbigentInfoLog("AI-decision cache miss with key: $key due to cache miss")
         return null
       }
-      if (!file.exists()) {
+      val text = try {
+        // Not checked beforehand: another cache on this directory can delete the file at any time.
+        file.readText()
+      } catch (e: FileNotFoundException) {
         arbigentInfoLog("AI-decision cache miss with key: $key due to file not found")
         removeEntry(key, file)
         return null
       }
-      if (file.length() == 0L) {
+      if (text.isEmpty()) {
         // What an interrupted removeEntry leaves. No decision is stored as an empty file.
         arbigentInfoLog("AI-decision cache miss with key: $key due to empty file")
         cache.remove(key)
         return null
       }
-      return json.decodeFromString<ArbigentAi.DecisionOutput>(file.readText())
+      return json.decodeFromString<ArbigentAi.DecisionOutput>(text)
     }
 
     public override suspend fun set(key: String, value: ArbigentAi.DecisionOutput) {
