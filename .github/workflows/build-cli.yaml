@@ -82,12 +82,13 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
-      # Temurin 17 is in the runner's tool cache, so this resolves locally instead of
-      # downloading a JDK. Nothing built here bundles a runtime, so it does not need the
-      # JetBrains Runtime that arbigent-ui packages with jpackage.
+      # The step above removes the runner's tool cache, and Temurin 17 with it, so a JDK is
+      # downloaded here. Zulu does not need the Adoptium API, which can be offline for hours.
+      # Nothing built here bundles a runtime, so it does not need the JetBrains Runtime that
+      # arbigent-ui packages with jpackage.
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
-          distribution: 'temurin'
+          distribution: 'zulu'
           java-version: '17'
 
       - name: Setup Gradle
