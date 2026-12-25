@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
+import maestro.orchestra.MaestroCommand
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -66,19 +67,32 @@ class DiskDecisionCacheTest {
 
   @Test
   fun `a purge that fails does not stop the retry`() = runTest {
+    var screenshotCount = 0
+    var screenshotCountOfFirstAttempt = 0
+    val device = object : ArbigentDevice by FakeDevice() {
+      private val delegate = FakeDevice()
+      override fun executeActions(actions: List<MaestroCommand>) {
+        screenshotCount += actions.count { it.takeScreenshotCommand != null }
+        delegate.executeActions(actions)
+      }
+    }
     val ai = ScriptedAi { decisionCount ->
       if (decisionCount == 1) {
-        ClickWithTextAgentAction("text")
+        BackPressAgentAction()
       } else {
-        if (decisionCount == 2) replaceCachedFileWithUndeletableOne()
+        if (decisionCount == 2) {
+          replaceCachedFileWithUndeletableOne()
+          screenshotCountOfFirstAttempt = screenshotCount
+        }
         FailedAgentAction()
       }
     }
-    val project = project(ai, scenarioYaml("only", maxRetry = 1))
+    val project = project(ai, scenarioYaml("only", maxRetry = 1), device = device)
 
     assertFailsWith<FailedToArchiveException> { project.execute(project.scenarios.single()) }
 
-    assertTrue(ai.decisionCount > 2, "the retry should have asked the AI again")
+    // Not the number of decisions: what the broken file does to later lookups is up to kache.
+    assertTrue(screenshotCount > screenshotCountOfFirstAttempt, "the retry should have read the screen again")
   }
 
   @Test
@@ -102,25 +116,28 @@ class DiskDecisionCacheTest {
 
   @Test
   fun `a cached MCP action is only used by a scenario that enables its tool`() = runTest {
-    val ai = ScriptedAi { GoalAchievedAgentAction() }
-    val project = project(ai, scenarioYaml("any", forceCacheDisabled = true))
-    project.execute(project.scenarios.single())
+    val input = decisionInput()
     val tool = MCPTool(Tool(name = "tool"), serverName = "server")
     val toolAction = ExecuteMcpToolAgentAction(tool, ExecuteToolArgs(JsonObject(emptyMap())))
-    val cache = ArbigentAiDecisionCache.Disk.create()
-    val interceptor = ArbigentDecisionCacheInterceptor(cache, ArbigentScenarioCacheOptions())
-    suspend fun decideWith(tools: List<MCPTool>?): ArbigentAgentAction {
-      val input = ai.lastInput!!.copy(mcpTools = tools)
-      cache.set(input.cacheKey, decision(input.cacheKey, toolAction))
-      return interceptor.intercept(input) { decision(it.cacheKey, FailedAgentAction()) }
-        .agentActions.single()
-    }
+    suspend fun decideWith(tools: List<MCPTool>?) = decideWithCached(toolAction, input.copy(mcpTools = tools))
 
     assertEquals(toolAction, decideWith(listOf(tool)))
     assertIs<FailedAgentAction>(decideWith(listOf(tool.copy(serverName = "other"))))
     assertIs<FailedAgentAction>(decideWith(listOf(tool.copy(tool = Tool(name = "other")))))
     assertIs<FailedAgentAction>(decideWith(emptyList()))
     assertIs<FailedAgentAction>(decideWith(null))
+  }
+
+  @Test
+  fun `a cached action is only used by a scenario that allows its type`() = runTest {
+    val input = decisionInput()
+    val tap = ClickAtCoordinates(x = 1, y = 2)
+
+    assertEquals(
+      tap,
+      decideWithCached(tap, input.copy(agentActionTypes = input.agentActionTypes + ClickAtCoordinates))
+    )
+    assertIs<FailedAgentAction>(decideWithCached(tap, input))
   }
 
   @Test
@@ -168,6 +185,26 @@ class DiskDecisionCacheTest {
     assertNull(cache.get("entry"))
   }
 
+  /** What a scenario with the default settings asks the AI. */
+  private suspend fun TestScope.decisionInput(): ArbigentAi.DecisionInput {
+    val ai = ScriptedAi { GoalAchievedAgentAction() }
+    val project = project(ai, scenarioYaml("any", forceCacheDisabled = true))
+    project.execute(project.scenarios.single())
+    return ai.lastInput!!
+  }
+
+  /** Decides [input] with [cachedAction] in the cache and an AI that answers [FailedAgentAction]. */
+  private suspend fun decideWithCached(
+    cachedAction: ArbigentAgentAction,
+    input: ArbigentAi.DecisionInput,
+  ): ArbigentAgentAction {
+    val cache = ArbigentAiDecisionCache.Disk.create()
+    cache.set(input.cacheKey, decision(input.cacheKey, cachedAction))
+    return ArbigentDecisionCacheInterceptor(cache, ArbigentScenarioCacheOptions())
+      .intercept(input) { decision(it.cacheKey, FailedAgentAction()) }
+      .agentActions.single()
+  }
+
   private fun replaceCachedFileWithUndeletableOne() {
     val cachedFile = cachedFiles.listFiles()!!.first { it.isFile && it.length() > 0 }
     assertTrue(cachedFile.delete())
@@ -196,7 +233,11 @@ class DiskDecisionCacheTest {
     |    forceCacheDisabled: $forceCacheDisabled
   """.trimMargin()
 
-  private fun TestScope.project(ai: ArbigentAi, vararg scenarios: String): ArbigentProject {
+  private fun TestScope.project(
+    ai: ArbigentAi,
+    vararg scenarios: String,
+    device: ArbigentDevice = FakeDevice(),
+  ): ArbigentProject {
     val file = File(ArbigentFiles.cacheDir, "project.yml")
     file.writeText(
       """
@@ -210,7 +251,7 @@ class DiskDecisionCacheTest {
     return ArbigentProject(
       file = file,
       aiFactory = { ai },
-      deviceFactory = { FakeDevice() },
+      deviceFactory = { device },
       appSettings = DefaultArbigentAppSettings,
       dispatcher = coroutineContext[CoroutineDispatcher]!!,
     )

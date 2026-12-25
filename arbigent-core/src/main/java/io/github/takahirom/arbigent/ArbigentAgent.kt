@@ -633,8 +633,8 @@ internal class ArbigentDecisionCacheInterceptor(
   ): ArbigentAi.DecisionOutput {
     if (!cacheOptions.forceCacheDisabled) {
       val cached = aiDecisionCache.get(decisionInput.cacheKey)
-      if (cached != null && !cached.usesOnlyToolsOf(decisionInput)) {
-        arbigentInfoLog("AI-decision cache miss because this scenario does not enable the cached MCP tool")
+      if (cached != null && !cached.isAllowedBy(decisionInput)) {
+        arbigentInfoLog("AI-decision cache miss because this scenario does not allow the cached action")
       } else if (cached != null) {
         arbigentInfoLog("AI-decision cache hit with view tree and prompt")
         return cached.copy(
@@ -673,13 +673,17 @@ internal class ArbigentDecisionCacheInterceptor(
   }
 
   /**
-   * The key does not tell which MCP tools a scenario enables, and a tool is only checked when it is
-   * offered to the AI. So a decision cached by a scenario that enables more tools is checked here.
+   * The key does not tell which actions and MCP tools a scenario allows, and only the answer of the
+   * AI is checked against them. So a decision cached by a scenario that allows more is checked here.
    */
-  private fun ArbigentAi.DecisionOutput.usesOnlyToolsOf(decisionInput: ArbigentAi.DecisionInput): Boolean =
-    agentActions.filterIsInstance<ExecuteMcpToolAgentAction>().all { action ->
-      decisionInput.mcpTools.orEmpty().any {
-        it.serverName == action.tool.serverName && it.name == action.tool.name
+  private fun ArbigentAi.DecisionOutput.isAllowedBy(decisionInput: ArbigentAi.DecisionInput): Boolean =
+    agentActions.all { action ->
+      if (action is ExecuteMcpToolAgentAction) {
+        decisionInput.mcpTools.orEmpty().any {
+          it.serverName == action.tool.serverName && it.name == action.tool.name
+        }
+      } else {
+        decisionInput.agentActionTypes.any { it.actionName == action.actionName }
       }
     }
 
