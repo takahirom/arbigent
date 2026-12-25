@@ -109,10 +109,10 @@ class DiskDecisionCacheTest {
     cache.set("entry", decision("entry"))
     assertTrue(cachedFiles.deleteRecursively())
 
-    assertNull(cache.get("entry"))
+    cache.set("new", decision("new"))
 
-    cache.set("entry", decision("entry"))
-    assertNotNull(cache.get("entry"))
+    assertNotNull(cache.get("new"))
+    assertNull(cache.get("entry"))
   }
 
   /** Leaves a failing first step of [scenarioYaml] in the cache directory, as an earlier run would. */

@@ -511,6 +511,8 @@ public sealed interface ArbigentAiDecisionCache {
     public override suspend fun set(key: String, value: ArbigentAi.DecisionOutput) {
       arbigentInfoLog("AI-decision cache put with key: $key")
       cache.put(key, { file ->
+        // Kache creates the directory only when it opens, and it can be cleared after that.
+        file.parentFile.mkdirs()
         file.writeText(
           json.encodeToString(
             value
