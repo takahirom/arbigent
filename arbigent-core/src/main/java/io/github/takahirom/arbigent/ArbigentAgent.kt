@@ -502,7 +502,7 @@ public sealed interface ArbigentAiDecisionCache {
       }
       if (!file.exists()) {
         arbigentInfoLog("AI-decision cache miss with key: $key due to file not found")
-        cache.remove(key)
+        removeEntry(key, file)
         return null
       }
       return json.decodeFromString<ArbigentAi.DecisionOutput>(file.readText())
@@ -522,6 +522,21 @@ public sealed interface ArbigentAiDecisionCache {
 
     public override suspend fun remove(key: String) {
       arbigentInfoLog("AI-decision cache remove with key: $key")
+      removeEntry(key, cache.getIfAvailable(key))
+    }
+
+    /**
+     * Another process, or someone clearing the directory, can delete a file this cache still
+     * indexes. Kache reads the size of the file while removing its entry and throws when there is
+     * none, before it records the removal, which makes the next run discard the whole cache. An
+     * empty file in its place lets the removal finish.
+     */
+    private suspend fun removeEntry(key: String, file: File?) {
+      if (file != null && !file.exists()) {
+        arbigentInfoLog("AI-decision cache file is already gone for key: $key")
+        file.parentFile.mkdirs()
+        file.createNewFile()
+      }
       cache.remove(key)
     }
 
@@ -649,7 +664,15 @@ internal class ArbigentDecisionCacheInterceptor(
 
   private suspend fun purge(contextHolder: ArbigentContextHolder?) {
     contextHolder?.steps()?.forEach { step ->
-      aiDecisionCache.remove(step.cacheKey)
+      try {
+        aiDecisionCache.remove(step.cacheKey)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (e: Exception) {
+        // The attempt already has its result. Throwing here would replace it and end the scenario
+        // with its retries unused, which costs more than a leftover entry a retry might read.
+        arbigentErrorLog("Failed to purge AI-decision cache with key: ${step.cacheKey}: $e")
+      }
     }
   }
 }

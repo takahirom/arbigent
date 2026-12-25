@@ -151,6 +151,9 @@ public fun ArbigentProject(
   appSettings: ArbigentAppSettings,
   dispatcher: CoroutineDispatcher,
 ): ArbigentProject {
+  // One instance for every scenario. A disk cache indexes its directory in memory, so with one per
+  // scenario, an entry purged by one of them would stay in the index of the others.
+  val aiDecisionCache = projectFileContent.settings.cacheStrategy.aiDecisionCacheStrategy.toCache()
   return ArbigentProject(
     settings = projectFileContent.settings,
     initialScenarios = projectFileContent.scenarioContents.map {
@@ -159,7 +162,7 @@ public fun ArbigentProject(
         scenario = it,
         aiFactory = aiFactory,
         deviceFactory = deviceFactory,
-        aiDecisionCache = projectFileContent.settings.cacheStrategy.aiDecisionCacheStrategy.toCache(),
+        aiDecisionCache = aiDecisionCache,
         appSettings = appSettings,
         fixedScenarios = projectFileContent.fixedScenarios,
         reusableScenarios = projectFileContent.reusableScenarios
