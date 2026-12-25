@@ -1,6 +1,7 @@
 # How to release:
-# 1. Push a tag. Do not publish a release by hand: once immutable releases are
-#    enabled, files cannot be added to a published release.
+# 1. Push a tag. Do not publish a release by hand: releases are immutable, so files
+#    cannot be added to a published one. Tag a commit that has no version tag yet:
+#    the version comes from git, and with two tags the files can get the other version.
 # 2. This workflow builds all files and attaches them to a draft release.
 # 3. Write the notes and publish the draft. That updates the Homebrew formula.
 name: release
